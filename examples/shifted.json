@@ -1,0 +1,9 @@
+{
+  "chapters": [
+    {"id": 0, "time_base": "1/90000", "start": 0, "end": 45000, "tags": {"title": "Opening"}},
+    {"id": 1, "time_base": "1/90000", "start": 45000, "end": 326250, "tags": {"title": "Setup"}},
+    {"id": 2, "time_base": "1/90000", "start": 326250, "end": 540000, "tags": {"title": "Demo, A=B; #1 \\ 中文"}},
+    {"id": 3, "time_base": "1/90000", "start": 540000, "end": 810000, "tags": {"title": "Questions"}}
+  ],
+  "format": {"duration": "9.000000"}
+}
