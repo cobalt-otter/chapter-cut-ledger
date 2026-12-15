@@ -1,87 +1,114 @@
 # chapter-cut-ledger
 
-[中文快速上手](README.zh-CN.md) · [Prior art](PRIOR-ART.md) · [MIT](LICENSE)
+[中文快速上手](README.zh-CN.md) · [Prior art](PRIOR-ART.md) · [Verification](VERIFICATION.md) · [MIT](LICENSE)
 
-Check chapters **after** a recording has been edited. Given the original chapter list and the ranges kept in order, the CLI traces each surviving chapter back to the source. Supply a measured duration to check the total or a saved ffprobe report to check the delivered chapters as well.
+**Did the chapters land in the right places after editing?** Two exports can both last nine seconds, yet one can start the demo 125 ms late. This offline CLI checks the handoff against the original chapter starts and a list of ranges kept in the edit.
 
-In the sample, two exports are both nine seconds long. One has a join 125 ms late. The report identifies the two affected chapters and explains why just one of three source rows at that join survives.
+- With a **saved ffprobe report**, check the delivered chapter titles, boundaries and total length.
+- With **only a measured length**, reconstruct the expected chapters and check the length. The delivered list remains unverified.
+
+The tool reads text files only. It does not open media, edit subtitles, run FFmpeg or use the network.
 
 ## Quick start
 
-Run from the repository root with Python 3.9+ and a new output directory for each run. There is no installation step, network access, media input or external runtime dependency. All examples are synthetic.
+Use Python 3.9+ in the source directory. No install or third-party modules are needed. Each command needs a **new** output directory. The examples use POSIX shell line continuations. You can also enter each command on one line without the backslashes.
+
+**1. Check a matching export.** This should exit 0 and write `review-ok/ledger.json` and `review-ok/chapters.ffmeta`.
 
 ```sh
-python3 -m chapter_cut_ledger --chapters examples/chapters.csv --keep examples/keep.csv --probe examples/matched.json --out review-ok
-python3 -m chapter_cut_ledger --chapters examples/chapters.csv --keep examples/keep.csv --probe examples/shifted.json --out review-late
+python3 -m chapter_cut_ledger \
+  --chapters examples/chapters.csv --keep examples/keep.csv \
+  --probe examples/matched.json --out review-ok
 ```
 
-The first exits **0**. The second deliberately exits **1**. It reports +125 ms on the end of position 2 and the start of position 3. Both produce the same correction candidate. Inspect [the two inputs](examples/) and `review-late/ledger.json` side by side.
-
-If you only know the duration, use the following command. It checks the length and reconstructs chapters. The delivered list is unverified (`chapters_match: null`).
+**2. Find an internal shift.** This example deliberately exits 1. It still writes a correction candidate because the total length agrees.
 
 ```sh
-python3 -m chapter_cut_ledger --chapters examples/chapters.csv --keep examples/keep.csv --duration-ms 9000 --out review-length
+python3 -m chapter_cut_ledger \
+  --chapters examples/chapters.csv --keep examples/keep.csv \
+  --probe examples/shifted.json --out review-late
 ```
 
-An installed distribution also provides `chapter-cut-ledger` in place of `python3 -m chapter_cut_ledger`. Run with `--help` for all flags.
+Look for these lines. Both point to the **same** join. Position 2 ends at 3,625 ms and position 3 begins there. The plan puts the join at 3,500 ms.
 
-## Prepare the inputs
+```text
+Position 2: end_ms (+125 ms).
+Position 3: start_ms (+125 ms).
+```
 
-| Input | Contract |
+**3. If you have only the measured duration**, supply integer milliseconds instead of a probe. This run should exit 0 with `checks.chapters_match` set to `null`.
+
+```sh
+python3 -m chapter_cut_ledger \
+  --chapters examples/chapters.csv --keep examples/keep.csv \
+  --duration-ms 9000 --out review-length
+```
+
+All sample data is synthetic. Installed the wheel? Use `chapter-cut-ledger --help` for a small example you can type without the example files. The installed command replaces `python3 -m chapter_cut_ledger` in every example.
+
+## Check your own edit
+
+Prepare two UTF-8 CSV files in **source time**. Use the exact headers below. A UTF-8 BOM is accepted. Each data row must stay on one line.
+
+| File | Format |
 | --- | --- |
-| [Chapters](examples/chapters.csv) | UTF-8 CSV with header `start_ms,title`. Start at 0 and keep starts in nondecreasing order. The next row ends the previous one. The last extends through the end of the keeps. For equal starts the last row wins. Equal titles at distinct surviving starts stay separate. |
-| [Keeps](examples/keep.csv) | UTF-8 CSV with header `start_ms,end_ms`. One or more positive-length, ordered, non-overlapping source intervals. Touching is allowed. An interval includes the start and excludes the end. These are **kept** ranges. Invert removal lists yourself before use. |
-| `--duration-ms` | Positive measured export length in integer milliseconds. Use exactly one of this and `--probe`. |
-| [`--probe`](examples/matched.json) | Saved UTF-8 ffprobe JSON. Requires a positive decimal seconds string at `format.duration` and a `chapters` array. An empty array records a missing chapter list. Each entry needs integer ticks `0 <= start < end` and positive rational `time_base` such as `1/90000`. An absent `tags.title` counts as a discrepancy. |
-| `--tolerance-ms` | Inclusive absolute tolerance for total length only. Defaults to 0. |
-| `--out` | A new directory in an existing parent. Existing paths, including symlinks, are refused. |
+| [chapters.csv](examples/chapters.csv) | `start_ms,title`. Start at 0, then use nondecreasing times. Each row ends at the next start. The last extends through the final keep. The last row at a duplicate start wins. Identical titles at distinct surviving starts stay separate. |
+| [keep.csv](examples/keep.csv) | `start_ms,end_ms`. List the parts you **kept**, in playback order. Each includes its start and excludes its end. At least one positive-length interval is required. Touching is fine. Overlaps and reordering are rejected. |
 
-CSV times and CLI time arguments use unsigned ASCII decimal integers with no spaces, signs, separators or fractions. Integer times, rational components and rounded results are limited to 2⁶³ − 1. Probe seconds and each tick time are independently rounded once to the nearest millisecond, ties up, using exact arithmetic. For example, 8.9995 s becomes 9,000 ms. The redundant `start_time` and `end_time` strings are ignored.
+Quote a title containing a comma or double quote, and double each embedded quote. For instance, `0,"Demo, ""A"""` means the title `Demo, "A"` at zero. Spaces are significant. Blank titles, line breaks, ASCII controls and a trailing backslash are rejected. A final backslash can consume the next line in [FFmpeg's reader](PRIOR-ART.md). Internal backslashes, `=`, `;` and `#` are escaped on export.
 
-A UTF-8 BOM is accepted. Use standard CSV quotes for commas and double any embedded quote. Titles must be nonblank single lines. Surrounding spaces are significant. ASCII control characters, line separators and a final backslash are rejected. A final backslash can consume a line break in [FFmpeg's reader](PRIOR-ART.md). Internal backslashes, `=`, `;` and `#` are escaped on output.
-
-To obtain a report locally, run [ffprobe](https://ffmpeg.org/ffprobe.html) separately if installed. Choose an unused filename. This POSIX shell example refuses to overwrite an existing file.
+To measure the delivered file with [ffprobe](https://ffmpeg.org/ffprobe.html), run this separately. Pick an unused report filename. The POSIX shell command refuses to overwrite an existing regular file.
 
 ```sh
 (set -C && ffprobe -v error -show_format -show_chapters -of json export.mkv > probe.json)
 ```
 
-## How to read a decision
-
-Each boundary projects to the number of retained milliseconds **before** its source time. IDs count data rows from 1. Each chapter owns the intersections of its original interval with the keeps. The CLI concatenates these pieces and emits at most one chapter per row.
-
-| Source row | What survived | Planned output in ms |
-| --- | --- | --- |
-| 1 · Opening | The beginning was cut. Content resumes at 500 ms. | [0, 500) |
-| 2 · Setup | Original boundary remains. | [500, 3500) |
-| 3 · Ad break | Entire interval removed. | Dropped at 3500 |
-| 4 · Early draft | A later row starts at the same instant. | Dropped at 3500 |
-| 5 · Demo | [6000, 7500) and [8000, 9000) remain. | [3500, 6000) |
-| 6 · Questions | Spans two adjacent keeps. | [6000, 9000) |
-| 7–8 · Credits and Bonus | No retained time follows. | Dropped at 9000, no winner |
-
-`ledger.json` (schema version 1) contains SHA-256 digests of the exact input bytes, options, policy, duration and checks. Files are read only. The report includes titles but omits local paths and wall-clock timestamps.
-
-- `keeps`, `rows` and `pieces` give the original and planned output intervals. `kept` means the start survived. `carried` means only later material survived. `dropped` records a reason. A projected time on a dropped row is evidence, never an emitted chapter.
-- `groups` lists all rows at each projection. Only a row with positive retained time wins. The tail can have no winner.
-- `expected` is the proposed list. When the total is within tolerance and the final chapter stays positive, only its last end is adjusted to the measured duration. The original planned intervals remain in `rows`.
-- `observed` preserves probe ticks and normalized values. `comparisons` checks ordered positions for exact title, start and end equality. Deltas are observed minus expected, reported only for equal titles. An insertion can affect every later position. There is no fuzzy alignment. Without a probe these two fields are null.
-
-| Exit | Meaning | Output in a fresh directory |
-| --- | --- | --- |
-| 0 | All requested checks agree | `ledger.json` and `chapters.ffmeta` |
-| 1 | Delivered chapters differ but length is acceptable | Both files. The FFmetadata is a proposed correction. |
-| 1 | Length exceeds tolerance or would erase the last chapter | Only `ledger.json`. Comparisons use the planned timeline. |
-| 2 | Invalid arguments, input, path collision or I/O failure | Diagnostic on stderr. Correct the problem before using any result. |
-
-The candidate uses [FFmetadata](https://github.com/FFmpeg/FFmpeg/blob/master/doc/metadata.texi) with `TIMEBASE=1/1000` and exclusive ends. Review it before importing. This tool never muxes or edits media.
-
-## Limits and verification
-
-One source, normal speed, hard cuts, chronological playback, zero-based export clock. No EDL parsing, reordering, crossfades, added material, nested chapters or subtitle processing. There is no original duration input to validate the last keep against. A matching report confirms agreement between the supplied metadata and the plan. It cannot establish frame accuracy, the truth of the cut list or where speech actually starts.
+Once that command succeeds, run the check.
 
 ```sh
-python3 -B -m unittest discover -v
+python3 -m chapter_cut_ledger \
+  --chapters chapters.csv --keep keep.csv \
+  --probe probe.json --out review-export
 ```
 
-Tests use synthetic data, including 500 seeded small timelines checked millisecond by millisecond. FFmetadata readback needs `ffprobe`. An additional Matroska round trip runs when both `ffmpeg` and `ffprobe` are on PATH. See [verification notes](VERIFICATION.md) for tested versions and limitations.
+### Time and tolerance
+
+- Use each option once. Pass exactly one of `--duration-ms` and `--probe`. CSV and command-line times are unsigned ASCII integers in milliseconds, without spaces or separators. Measured duration must be positive.
+- [Probe JSON](examples/matched.json) needs a decimal string in seconds at `format.duration` and a `chapters` array. An empty array means the export has no chapters. Each chapter needs integer ticks `0 <= start < end` and a positive rational `time_base`, such as `1/90000`. An absent `tags.title` counts as a discrepancy.
+- Convert each tick time independently using the exact rational time base. Round each result and the total length once to the nearest millisecond, ties up. For example, 8.9995 s gives 9,000 ms. Display strings `start_time` and `end_time` are ignored. Integer times, time base components and rounded results are limited to 2⁶³ − 1.
+- `--tolerance-ms` defaults to 0. It accepts an absolute total-length difference up to and including the specified amount. If the last chapter stays positive, only its expected end changes to the measured duration. A 125 ms tolerance still flags the sample's internal shift.
+
+## Read the evidence
+
+A boundary maps to the time retained **before** it. Data rows are numbered from 1, excluding the header. In the [sample](examples/) three source rows reach 3,500 ms.
+
+| Row | Source evidence | Decision |
+| --- | --- | --- |
+| 3 · Ad break | All of [4000, 5200) was removed. | `dropped / fully_cut` |
+| 4 · Early draft | Row 5 starts at the same instant. | `dropped / duplicate_start` |
+| 5 · Demo | [6000, 7500) and [8000, 9000) survived. | `carried` into [3500, 6000) |
+
+Only row 5 has playable material at this join. Rows 7 and 8 both project to the end at 9,000 ms with no winner. A row marked `kept` retained its original start.
+
+In `ledger.json` (schema 1), follow `groups[].winner_id` back to `rows[].id`. Each row's `pieces` links to the corresponding `keeps` by `keep_id`. These intervals always show the unadjusted plan. `expected` lists the proposed chapters, and `observed` preserves the delivered ticks and normalized times.
+
+`comparisons` checks **ordered positions** for exact title, start and end equality. Deltas are observed minus expected for equal titles. An insertion can shift every later position. No alignment is guessed. Without a probe, `observed` and `comparisons` are null.
+
+The report records options, policy and SHA-256 hashes of the original input bytes. It includes chapter titles and omits input paths and wall-clock timestamps. Review titles before sharing. A raw ffprobe file may contain local filenames and unrelated tags.
+
+## Exit codes and recovery
+
+| Exit | What to do |
+| --- | --- |
+| 0 | Requested checks passed. Review `ledger.json` and the proposed `chapters.ffmeta`. |
+| 1 | Read `duration` and `comparisons`. If only the chapter list differs, both files are available. If the length exceeds tolerance or would erase the last chapter, only the ledger is written. Check the keep list and units before retrying. |
+| 2 | Correct the reported input, arguments or path. The parent of `--out` must exist. Choose a fresh name for each run. Existing paths, including symlinks, are refused. |
+| 130 | Interrupted with Ctrl-C. Check whether publication finished. If a result exists, inspect it or retry with a new name. |
+
+The CLI stages both files together in the output parent. A forced stop can leave a hidden `.chapter-cut-ledger-*` folder. Ignore it and use only a completed output directory. The candidate is [FFmetadata](https://github.com/FFmpeg/FFmpeg/blob/master/doc/metadata.texi) with `TIMEBASE=1/1000` and exclusive ends. Review before importing.
+
+## Scope and tests
+
+One source, normal speed, hard cuts in chronological order and an export starting at zero. Convert removal lists to keeps first. EDL parsing, reordering, crossfades, inserted material, nested chapters and subtitle processing are outside scope. The source duration is unknown. Metadata alone cannot verify that the last keep fits the source, that cuts are frame-accurate or that the spoken content matches the labels.
+
+Run `python3 -B -m unittest discover -v` from the source root. Two optional integration tests use ffprobe and FFmpeg when available. See [verification notes](VERIFICATION.md) for tested platforms and limits.

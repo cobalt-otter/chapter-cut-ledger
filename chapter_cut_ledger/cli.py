@@ -1,36 +1,87 @@
-"""Offline command line and exclusive output handling."""
+"""Offline chapter reconciliation command line."""
 
 import argparse
 import hashlib
-import json
+import os
+import shutil
+import sys
 from collections import Counter
 from decimal import InvalidOperation
 from pathlib import Path
 
 from . import __version__
 from .inputs import read_chapters, read_keeps, read_probe, unsigned
-from .ledger import ffmetadata, reconcile
+from .ledger import reconcile
+from .output import write_report
+
+
+class _Once(argparse.Action):
+    """Do not silently replace a measurement, input or destination."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest, None) is not None:
+            raise argparse.ArgumentError(self, "specify this option only once")
+        setattr(namespace, self.dest, values)
+
+
+def _formatter(prog):
+    # On small screens, put descriptions below the flags instead of beside them.
+    position = 4 if shutil.get_terminal_size().columns < 60 else 24
+    return argparse.RawDescriptionHelpFormatter(prog, max_help_position=position)
 
 
 def parser():
+    command = ("python3 -m chapter_cut_ledger" if Path(sys.argv[0]).name == "__main__.py"
+               else "chapter-cut-ledger")
     p = argparse.ArgumentParser(
-        prog="chapter-cut-ledger", allow_abbrev=False,
-        description="Reconcile chapters after an ordered, unit-speed edit. No media is opened.",
-        epilog="Exit 0 for agreement, 1 for discrepancies, 2 for input or I/O errors.",
+        prog="chapter-cut-ledger", allow_abbrev=False, formatter_class=_formatter,
+        usage="%(prog)s\n  --chapters FILE --keep FILE\n  (--duration-ms N | --probe FILE)"
+              "\n  --out DIR [--tolerance-ms N]",
+        description="Check chapters after a cut.\nSource order and normal speed only."
+                    "\nNo media files are opened.",
+        epilog=f"""Try a 3-second cut with two files
+  chapters.csv
+    start_ms,title
+    0,Intro
+    2000,Demo
+
+  keep.csv
+    start_ms,end_ms
+    500,1500
+    2000,4000
+
+Check the duration (POSIX shell)
+  {command} \\
+    --chapters chapters.csv \\
+    --keep keep.csv \\
+    --duration-ms 3000 \\
+    --out review
+
+To check delivered chapters too,
+replace --duration-ms 3000 with
+--probe and a saved JSON file.
+
+Exit codes
+    0  Requested checks agree.
+    1  Length or chapters differ.
+    2  Argument, input or I/O error.
+  130  Interrupted.""",
     )
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
-    p.add_argument("--chapters", required=True, type=Path, metavar="FILE",
+    p.add_argument("--chapters", action=_Once, required=True, type=Path, metavar="FILE",
                    help="UTF-8 CSV start_ms,title from 0, sorted, last duplicate wins")
-    p.add_argument("--keep", required=True, type=Path, metavar="FILE",
-                   help="UTF-8 CSV start_ms,end_ms in source order, end exclusive")
+    p.add_argument("--keep", action=_Once, required=True, type=Path, metavar="FILE",
+                   help="UTF-8 CSV start_ms,end_ms of kept ranges in source order, end exclusive")
     duration = p.add_mutually_exclusive_group(required=True)
-    duration.add_argument("--duration-ms", metavar="N", help="positive integer export duration")
-    duration.add_argument("--probe", type=Path, metavar="FILE",
+    duration.add_argument("--duration-ms", action=_Once, metavar="N",
+                          help="measured export length in whole milliseconds (positive)")
+    duration.add_argument("--probe", action=_Once, type=Path, metavar="FILE",
                           help="saved ffprobe -show_format -show_chapters -of json output")
-    p.add_argument("--tolerance-ms", default="0", metavar="N",
-                   help="unsigned total duration tolerance only (default 0)")
-    p.add_argument("--out", required=True, type=Path, metavar="NEW_DIRECTORY",
-                   help="new directory for ledger.json and, when safe, chapters.ffmeta")
+    p.add_argument("--tolerance-ms", action=_Once, metavar="N",
+                   help="allowed total length difference in ms (default 0)")
+    p.add_argument("--out", action=_Once, required=True, type=Path, metavar="DIR",
+                   help="new directory in an existing parent for ledger.json and, "
+                        "when length checks pass, chapters.ffmeta")
     return p
 
 
@@ -38,14 +89,20 @@ def _build(args):
     hashes = {}
 
     def load(name, path, reader):
-        raw = path.read_bytes()
-        hashes[name] = hashlib.sha256(raw).hexdigest()
+        label = f"--{name} {str(path)!r}"
         try:
+            raw = path.read_bytes()
+            hashes[name] = hashlib.sha256(raw).hexdigest()
             return reader(raw.decode("utf-8-sig"))
+        except OSError as exc:
+            raise ValueError(f"{label}: {exc.strerror or exc}. "
+                             "Check the file path and permissions.") from exc
+        except UnicodeDecodeError as exc:
+            raise ValueError(f"{label}: invalid UTF-8. Save the file as UTF-8.") from exc
         except (ValueError, InvalidOperation, RecursionError) as exc:
-            raise ValueError(f"{path}: {exc}") from exc
+            raise ValueError(f"{label}: {exc}") from exc
 
-    tolerance = unsigned(args.tolerance_ms, "--tolerance-ms")
+    tolerance = 0 if args.tolerance_ms is None else unsigned(args.tolerance_ms, "--tolerance-ms")
     chapters = load("chapters", args.chapters, read_chapters)
     keeps = load("keep", args.keep, read_keeps)
     if args.probe is None:
@@ -56,26 +113,6 @@ def _build(args):
     else:
         measured, seconds, observed = load("probe", args.probe, read_probe)
     return reconcile(chapters, keeps, measured, tolerance, seconds, observed, hashes)
-
-
-def _write(directory, report):
-    files = {"ledger.json": json.dumps(report, ensure_ascii=False, indent=2) + "\n"}
-    if report["checks"]["duration_ok"]:
-        files["chapters.ffmeta"] = ffmetadata(report["expected"])
-    directory.mkdir()
-    created = []
-    try:
-        for name, content in files.items():
-            path = directory / name
-            with path.open("x", encoding="utf-8", newline="\n") as stream:
-                created.append(path)
-                stream.write(content)
-    except BaseException:
-        # Never recursively remove a directory another process could have populated.
-        for path in created:
-            path.unlink(missing_ok=True)
-        directory.rmdir()
-        raise
 
 
 def _summarize_groups(groups):
@@ -92,7 +129,7 @@ def _summarize_groups(groups):
 
 def _summarize_comparisons(comparisons):
     if comparisons is None:
-        print("Duration only. Delivered chapters were not checked.")
+        print("Duration only. Delivered chapters were not checked. Use --probe to check them.")
         return
     failures = [c for c in comparisons if c["status"] != "match"]
     print(f"Chapter positions with discrepancies: {len(failures)}.")
@@ -103,30 +140,71 @@ def _summarize_comparisons(comparisons):
             fields.append(field if delta is None else f"{field} ({delta:+d} ms)")
         detail = ", ".join(fields) or item["status"]
         print(f"  Position {item['position']}: {detail}.")
+    if failures:
+        print("See comparisons in ledger.json. Timing deltas are observed minus expected.")
 
 
-def main(argv=None):
+def _show_path(label, path):
+    text = str(path)
+    try:
+        print(f"{label}: {text if text.isprintable() else repr(text)}")
+    except UnicodeEncodeError:
+        # An ASCII console should not turn a completed review into a failure.
+        print(f"{label}: {ascii(text)}")
+
+
+def _review(args):
+    label = f"--out {str(args.out)!r}"
+    try:
+        # Fail fast on a stale result. Publication still checks the name exclusively.
+        if os.path.lexists(args.out):
+            raise FileExistsError
+        if not args.out.parent.is_dir():
+            raise NotADirectoryError
+        report = _build(args)
+        write_report(args.out, report)
+        return report
+    except FileExistsError as exc:
+        raise ValueError(f"{label} already exists. Choose a new directory.") from exc
+    except (FileNotFoundError, NotADirectoryError) as exc:
+        raise ValueError(f"{label} needs an existing parent directory.") from exc
+    except OSError as exc:
+        raise ValueError(f"{label}: {exc.strerror or exc}. "
+                         "Check parent permissions and free space.") from exc
+
+
+def _run(argv):
     p = parser()
+    if not argv:
+        p.print_usage(sys.stderr)
+        p.exit(2, "Run with --help for a CSV example.\n")
     args = p.parse_args(argv)
     try:
-        report = _build(args)
-        _write(args.out, report)
-    except (OSError, ValueError) as exc:
-        p.error(str(exc))
+        report = _review(args)
+    except ValueError as exc:
+        p.exit(2, f"{p.prog}: error: {exc}\n")
     counts = Counter(row["status"] for row in report["rows"])
     duration = report["duration"]
     print(f"Kept {counts['kept']}, carried {counts['carried']}, dropped {counts['dropped']}. "
           f"Planned {duration['planned_ms']} ms, measured {duration['measured_ms']} ms, "
           f"delta {duration['delta_ms']:+d} ms.")
     if not duration["within_tolerance"]:
-        print("Duration outside tolerance.")
+        print(f"Duration outside tolerance ({report['options']['tolerance_ms']} ms).")
     if not duration["positive_final_chapter"]:
         print("Measured duration would erase the final chapter.")
     _summarize_groups(report["groups"])
     _summarize_comparisons(report["comparisons"])
-    print(f"Evidence: {args.out / 'ledger.json'}")
+    _show_path("Evidence", args.out / "ledger.json")
     if not report["checks"]["duration_ok"]:
-        print("FFmetadata withheld.")
+        print("FFmetadata withheld. Check --keep against the measured export length.")
         return 1
-    print(f"Correction candidate: {args.out / 'chapters.ffmeta'}")
+    _show_path("Correction candidate", args.out / "chapters.ffmeta")
     return int(report["checks"]["chapters_match"] is False)
+
+
+def main(argv=None):
+    try:
+        return _run(sys.argv[1:] if argv is None else argv)
+    except KeyboardInterrupt:
+        print("\nInterrupted. Check the output directory before retrying.", file=sys.stderr)
+        return 130

@@ -19,18 +19,31 @@ def unsigned(text, field):
     return int(digits)
 
 
-def _records(text, name, header):
-    reader = csv.reader(io.StringIO(text, newline=""), strict=True)
+def _csv_line(line, where):
+    # Every field is single-line. A missing quote must not absorb later rows.
     try:
-        if next(reader, None) != header:
-            raise ValueError(f"{name} requires header {','.join(header)}")
-        for record in reader:
-            where = f"{name} line {reader.line_num}"
-            if len(record) != 2:
-                raise ValueError(f"{where} requires two columns")
-            yield where, unsigned(record[0], f"{where} start_ms"), record[1]
+        return next(csv.reader([line], strict=True))
     except csv.Error as exc:
-        raise ValueError(f"{name} line {reader.line_num}: {exc}") from exc
+        raise ValueError(f"{where} invalid CSV ({exc}). Keep quoted fields on one line "
+                         "and double embedded quotes.") from exc
+
+
+def _records(text, name, header):
+    lines = io.StringIO(text, newline="")
+    if _csv_line(lines.readline(), f"{name} line 1") != header:
+        raise ValueError(f"{name} line 1 requires header {','.join(header)}")
+    for number, line in enumerate(lines, 2):
+        where = f"{name} line {number}"
+        record = _csv_line(line, where)
+        if len(record) != 2:
+            hint = " (quote titles containing commas)" if name == "chapters" and len(record) > 2 else ""
+            raise ValueError(f"{where} requires two columns{hint}")
+        start = unsigned(record[0], f"{where} start_ms")
+        # csv.reader accepts bare quotes even in strict mode. The validated
+        # integer first field ensures the first comma is the field separator.
+        if '"' in record[1] and not line.partition(",")[2].startswith('"'):
+            raise ValueError(f"{where} quote the whole field and double embedded quotes")
+        yield where, start, record[1]
 
 
 def read_chapters(text):
@@ -95,7 +108,7 @@ def _observed(chapter, index):
     base = chapter.get("time_base")
     if not isinstance(base, str) or not re.fullmatch(r"[0-9]+/[0-9]+", base):
         raise ValueError(f"{where} requires rational time_base N/D")
-    n, d = (unsigned(part, where) for part in base.split("/"))
+    n, d = (unsigned(part, f"{where} time_base") for part in base.split("/"))
     if not n or not d:
         raise ValueError(f"{where} requires positive time_base")
     start, end = chapter.get("start"), chapter.get("end")
@@ -107,21 +120,29 @@ def _observed(chapter, index):
         raise ValueError(f"{where} expects a tags object with optional string title")
     title = tags.get("title")
     if title is not None:
-        title.encode("utf-8")  # Reject lone surrogates in JSON escapes.
+        try:
+            title.encode("utf-8")  # Reject lone surrogates in JSON escapes.
+        except UnicodeEncodeError as exc:
+            raise ValueError(f"{where} tags.title contains invalid Unicode") from exc
     scale = Fraction(n, d)
     return dict(start=start, end=end, time_base=base, title=title,
-                start_ms=_milliseconds(start * scale, where),
-                end_ms=_milliseconds(end * scale, where))
+                start_ms=_milliseconds(start * scale, f"{where} start"),
+                end_ms=_milliseconds(end * scale, f"{where} end"))
 
 
 def read_probe(text):
-    data = json.loads(text, object_pairs_hook=_unique_object,
-                      parse_float=Decimal, parse_constant=_invalid_constant)
+    try:
+        data = json.loads(text, object_pairs_hook=_unique_object,
+                          parse_float=Decimal, parse_constant=_invalid_constant)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"invalid probe JSON at line {exc.lineno} column {exc.colno} "
+                         f"({exc.msg}). Use ffprobe -show_format -show_chapters -of json.") from exc
     if not isinstance(data, dict) or not isinstance(data.get("format"), dict):
-        raise ValueError("probe requires a format object")
+        raise ValueError("probe requires a format object (use ffprobe -show_format)")
     seconds = data["format"].get("duration")
     if not isinstance(seconds, str) or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", seconds):
-        raise ValueError("probe format.duration must be a decimal string in seconds")
+        raise ValueError("probe format.duration must be a decimal string in seconds. "
+                         "Use --duration-ms for a length-only check if unavailable.")
     # Only the first four fractional digits affect nearest-ms half-up rounding.
     whole, _, fraction = seconds.partition(".")
     duration = Fraction(unsigned(whole, "duration"))

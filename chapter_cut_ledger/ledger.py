@@ -104,10 +104,16 @@ def reconcile(chapters, keeps, measured, tolerance, seconds, observed, hashes):
     )
 
 
-def ffmetadata(expected):
-    lines = [";FFMETADATA1"]
+def iter_ffmetadata(expected):
+    """Yield complete chapter blocks so a large sidecar can be streamed."""
+    yield ";FFMETADATA1\n"
     for chapter in expected:
-        title = "".join(("\\" if c in "\\=;#" else "") + c for c in chapter["title"])
-        lines.extend(("[CHAPTER]", "TIMEBASE=1/1000", f"START={chapter['start_ms']}",
-                      f"END={chapter['end_ms']}", f"title={title}"))
-    return "\n".join(lines) + "\n"
+        title = chapter["title"]
+        for char in "\\=;#":
+            title = title.replace(char, "\\" + char)
+        yield ("[CHAPTER]\nTIMEBASE=1/1000\n"
+               f"START={chapter['start_ms']}\nEND={chapter['end_ms']}\ntitle={title}\n")
+
+
+def ffmetadata(expected):
+    return "".join(iter_ffmetadata(expected))

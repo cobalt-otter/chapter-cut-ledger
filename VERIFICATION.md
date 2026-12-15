@@ -1,40 +1,43 @@
-# Verification · 0.1.0
+# Verification · 0.1.1
 
-Local acceptance on 2026-12-12 used synthetic files only. The CLI has no network or media dependency. The optional integration tests call separate FFmpeg utilities on temporary files.
+Local check on 2026-12-12, macOS 27.2.1 arm64, CPython 3.9.6. All 39 tests passed with zero skips, including the two optional FFmpeg 9.1 checks. The inputs were synthetic. The local FFmpeg build had networking disabled.
 
-| Environment | Result |
-| --- | --- |
-| macOS 27.2.1 arm64, CPython 3.9.6 | 22 passed, 0 skipped |
-| Same host, CPython 3.10.22 | 22 passed, 0 skipped |
-| Same host, CPython 3.15.2 | 22 passed, 0 skipped |
-| Isolated wheel installation on CPython 3.15.2 | Console script and module produced byte-identical evidence and FFmetadata for the same synthetic export. |
-| FFmpeg and ffprobe 9.1, local build with networking disabled | Direct FFmetadata readback and Matroska audio round trip passed. |
+Run `python3 -B -m unittest discover -v` in the source root. Without ffprobe the reader test skips. The Matroska test needs both FFmpeg and ffprobe with WAV, PCM, FFmetadata and Matroska support. It generates nine seconds of silence and checks four delivered chapters.
 
-## Repeat the checks
+## Regression checks
 
-From the repository root run `python3 -B -m unittest discover -v`. No installation is needed. The reader test skips without ffprobe. The Matroska test needs both executables with support for WAV, PCM, FFmetadata and Matroska.
+The 0.1.0 baseline is Git commit `b165c18722397e15fd8a33fcab37c27c8c9e94f9`. Its original 22 tests passed. The following cases reproduce the problems before the changes.
 
-- The projection test checks 500 seeded edits by independently assigning each retained millisecond to its original chapter. It checks output spans, membership, projection and ties.
-- The [example tests](tests/test_examples.py) check the output bytes against a fixed answer, including the escaped multilingual title. A 125 ms change inside a nine-second export affects two positions even when total length tolerance is 125 ms.
-- The duration checks include a 1 ms failure at zero tolerance, an accepted 1 ms adjustment and a final chapter that would disappear despite being within tolerance.
-- The Matroska test generates nine seconds of mono 8 kHz PCM silence. FFmpeg copies it into a fresh container with the proposed chapters. The CLI reads the resulting ffprobe JSON and recovers the same four chapters and 9,000 ms length.
-- The tests also cover malformed CSV and JSON, empty chapter arrays, exact rounding, repeatability, output collisions and symlinks where available.
+| Case | 0.1.0 | 0.1.1 |
+| --- | --- | --- |
+| 36-column help | Longest line 58 columns | Fits 36 columns, includes a standalone CSV example |
+| Repeated measurement or output flag | Last value silently won | Exit 2 naming the repeated option |
+| Stray double quote in an unquoted title | Accepted and wrote a candidate | Exit 2 on the affected line |
+| Unclosed quote on line 2 of four lines | Reported line 4 | Reports line 2 |
+| Ctrl-C during output | Traceback | Exit 130, no partial files at the destination |
+| Termination during a 20,000-row write | Observed an empty final ledger | No final files exposed. A hidden staging folder remained. |
 
-For the installed entry point, build from a local checkout with a Python environment that already has pip and setuptools 77.0.3 or newer. Use an isolated environment and an unused wheel directory.
+The suite also checks 500 seeded timelines millisecond by millisecond, a 125 ms internal shift at constant length, exact half-up rounding, write failures, output collisions, original file preservation and ASCII terminals with Unicode paths.
+
+## Same-input CLI comparison
+
+One paired run on the same shared host used 20,000 chapters, 20,000 keeps and a matching 90 kHz probe. This is a single observation. Scheduling varied considerably, so wall time should not be used as a speed guarantee.
+
+| CLI | Peak RSS | CPU time | Wall time | Ledger bytes |
+| --- | ---: | ---: | ---: | ---: |
+| 0.1.0 | 296.0 MiB | 2.272 s | 11.000 s | 24,666,146 |
+| 0.1.1 | 95.9 MiB | 1.722 s | 5.695 s | 17,906,050 |
+
+Both ledgers had identical parsed content. Large reports now use one line per table record. FFmetadata was byte-identical. The benchmark checked the input hashes and every expected interval. To repeat with a separate local copy of the baseline, run the following command from this source directory.
 
 ```sh
-python3 -m pip wheel --no-index --no-deps --no-build-isolation --wheel-dir dist .
-python3 -m pip install --no-index --no-deps dist/chapter_cut_ledger-0.1.0-py3-none-any.whl
-chapter-cut-ledger --version
-chapter-cut-ledger --chapters examples/chapters.csv --keep examples/keep.csv --probe examples/matched.json --out review-installed
+python3 -B benchmarks/compare.py /path/to/old/source . --runs 1 --sizes 20000 --modes probe
 ```
 
-The local wheel was built with setuptools 84.2.1. A separate acceptance run through the installed command passed 100 generated cases with read-only UTF-8 inputs, repeated starts, Unicode paths, times above 2⁵³ ms and half-millisecond ticks. This additional run is outside the 22-test suite.
+## Limits
 
-## Untested
+Windows, Linux, Intel Macs, real recordings, playback devices and other containers were not tested. The full 0.1.1 suite was run only on CPython 3.9.6. A forced stop may require ignoring a hidden temporary folder. File staging cannot guarantee durability after power loss.
 
-Windows, Linux, Intel Macs, other Python and FFmpeg versions, other containers, actual recordings, GUI editors and playback devices were not tested. The tests check metadata and arithmetic only. No claim of sample- or frame-accurate cutting is made.
+## 中文摘要
 
-## 实测范围
-
-在 macOS 27.2.1 的 Apple 芯片机器上，三个 Python 版本各通过 22 项测试，无跳过。FFmpeg 9.1 封装合成音频后，ffprobe 读回的四章和 9,000 毫秒总长均吻合。另在独立环境通过已安装命令核对 100 组生成数据。未实测 Windows、Linux、Intel Mac、其他版本、其他容器、真实录音录像或播放器。
+macOS 27.2.1 arm64、Python 3.9.6 下通过全部 39 项测试，含 FFmpeg 9.1 实际回读。两万章的单次同条件对照中，峰值内存由 296.0 降至 95.9 MiB。大报告的空白排版有变化，JSON 内容和章节文件一致。共享机器的耗时有波动。未实测 Windows、Linux、Intel Mac、真实素材或播放器。

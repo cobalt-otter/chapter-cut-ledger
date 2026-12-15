@@ -1,0 +1,4 @@
+include README.zh-CN.md PRIOR-ART.md VERIFICATION.md
+include examples/*.csv examples/*.json
+include tests/*.py
+include benchmarks/compare.py

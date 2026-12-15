@@ -6,7 +6,7 @@
 
 ## 快速上手
 
-在仓库根目录运行，需要 Python 3.9 或更新版本。无需安装第三方包，运行时离线，只读文本输入。每次为 `--out` 选择一个尚不存在的目录，父目录需已存在。以下数据全部为合成样例。
+在仓库根目录运行，需要 Python 3.9 或更新版本。无需安装第三方包，运行时离线，只读文本输入。每个选项只传一次。每次为 `--out` 选择一个尚不存在的目录，父目录需已存在。以下数据全部为合成样例。
 
 ```sh
 python3 -m chapter_cut_ledger --chapters examples/chapters.csv --keep examples/keep.csv --probe examples/matched.json --out review-ok
@@ -21,13 +21,13 @@ python3 -m chapter_cut_ledger --chapters examples/chapters.csv --keep examples/k
 python3 -m chapter_cut_ledger --chapters examples/chapters.csv --keep examples/keep.csv --duration-ms 9000 --out review-length
 ```
 
-已安装软件包时，可用 `chapter-cut-ledger` 代替 `python3 -m chapter_cut_ledger`。完整参数见 `--help`。
+已安装软件包时，可用 `chapter-cut-ledger` 代替 `python3 -m chapter_cut_ledger`。运行 `chapter-cut-ledger --help` 可以查看三秒钟的完整 CSV 示例，无需仓库样例。
 
 ## 输入与单位
 
 - [原章节 CSV](examples/chapters.csv) 的表头为 `start_ms,title`。第一章从 0 开始，起点按非递减顺序排列。下一章起点即本章终点，末章延续至最后一段保留内容结束。同一起点取最后一行，起点不同的同名章节各自保留。
 - [保留区间 CSV](examples/keep.csv) 的表头为 `start_ms,end_ms`。填写源时间轴上**要保留的内容**，至少一段，左闭右开，长度为正，按顺序排列。可以首尾相接，禁止交叠。请先把删除列表换算成保留区间。
-- 两份 CSV 均采用 UTF-8，允许 BOM。含逗号的标题用双引号包裹，标题中的双引号写两次。标题首尾空格有意义。拒绝空白标题、换行、ASCII 控制字符和末尾反斜杠，避免 [FFmpeg 读取时吞掉下一行](PRIOR-ART.md)。内部的反斜杠、等号、分号和井号会自动转义。
+- 两份 CSV 均采用 UTF-8，允许 BOM。含逗号或双引号的标题需要用双引号包裹，内部双引号写两次。例如 `0,"Demo, ""A"""` 表示起点为 0、标题为 `Demo, "A"`。标题首尾空格有意义。拒绝空白标题、换行、ASCII 控制字符和末尾反斜杠，避免 [FFmpeg 读取时吞掉下一行](PRIOR-ART.md)。内部的反斜杠、等号、分号和井号会自动转义。
 - CSV 时间和命令行时间均为**整数毫秒**，只用 ASCII 数字，不加空格、符号或小数。时间、时间基分子分母和换算后的毫秒值上限为 2⁶³ − 1。总时长必须为正。
 - `--duration-ms` 与 [`--probe`](examples/matched.json) 二选一。后者读取 UTF-8 JSON，`format.duration` 为十进制秒数字符串，`chapters` 为数组，空数组表示成片没有章节。每项需要整数刻度 `0 <= start < end` 和正有理数 `time_base`。若无 `tags.title`，报告会标出标题差异。
 - 每个时间点按原始刻度乘时间基换算，精确计算后只舍入一次，取最近毫秒，正好半毫秒向上取整。8.9995 秒得到 9,000 毫秒。忽略重复的 `start_time` 和 `end_time` 字符串。
@@ -49,7 +49,7 @@ python3 -m chapter_cut_ledger --chapters examples/chapters.csv --keep examples/k
 | 4 · Early draft | 与第 5 行同起点，自己没有时长 | `dropped / duplicate_start` |
 | 5 · Demo | 起点被剪掉，但 [6000, 7500) 和 [8000, 9000) 仍在 | `carried`，合为成片 [3500, 6000) |
 
-第 5 行是该组唯一有保留内容的行。第 7、8 行都落在 9,000 毫秒之后的空尾段，没有任何一行胜出。原起点仍在保留区间内的章节标为 `kept`。
+第 5 行是该组唯一有保留内容的行。第 7、8 行都映射到成片终点 9,000 毫秒，后面没有可保留的内容。原起点仍在保留区间内的章节标为 `kept`。
 
 `ledger.json` 保存输入原始字节的 SHA-256、核对参数和规则。报告含章节标题，不写入输入路径和运行时间。
 
@@ -68,6 +68,9 @@ python3 -m chapter_cut_ledger --chapters examples/chapters.csv --keep examples/k
 | 1 | 时长可用，成片章节有差异 | 两份文件都保留，章节文件供人工确认后修正。 |
 | 1 | 总长超差或末章会消失 | 仅保留核对记录，仍按计划时间轴对比。 |
 | 2 | 参数、输入、路径冲突或读写有误 | 查看标准错误，解决问题后重试。 |
+| 130 | 按下了 Ctrl-C | 先检查是否已写完，重试时使用新的目录名。 |
+
+报告会先在输出父目录内暂存，写完后再将整组文件移到指定位置。强制终止可能留下隐藏的 `.chapter-cut-ledger-*` 临时目录，请忽略其中的未完成文件。遇到 CSV 引号错误时，按提示检查该行。时长超差时，先确认 `--keep` 填的是保留段和整数毫秒。
 
 FFmetadata 使用 `TIMEBASE=1/1000` 和排他终点。工具不会改写媒体或字幕。只支持单一素材、常速、按原顺序硬切，且成片从零开始。无法验证源文件末尾是否早于最后保留点，也无法从时长或元数据推断画面、声音和实际切点是否一致。不支持重排、转场、插入片段、变速、嵌套章节或直接解析 EDL。
 
