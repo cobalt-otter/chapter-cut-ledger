@@ -63,7 +63,15 @@ To measure the delivered file with [ffprobe](https://ffmpeg.org/ffprobe.html), r
 (set -C && ffprobe -v error -show_format -show_chapters -of json export.mkv > probe.json)
 ```
 
-Once that command succeeds, run the check.
+For **AAC in M4A**, include the stream list. A chapter track can make the container last three seconds even when the audio stops at 2.75 seconds.
+
+```sh
+(set -C && ffprobe -v error -show_format -show_chapters -show_streams -of json export.m4a > probe.json)
+```
+
+With a complete list, an M4A brand, one AAC stream starting at zero, valid timing ticks and only optional data tracks, the ledger adds `checks.aac_reaches_final_chapter`. A false result means the stream ends at or before the planned final start. The CLI exits 1 and withholds FFmetadata even within tolerance. `duration.last_aac_ms` identifies the last millisecond interval the stream touches. One sample past the start counts. This checks timing only. If the field is absent, only the container length and chapter list were checked.
+
+Save the JSON as UTF-8 or UTF-16 with a byte-order mark (BOM). The report hashes the original bytes before decoding. Run the check after the command succeeds.
 
 ```sh
 python3 -m chapter_cut_ledger \
@@ -101,7 +109,7 @@ The report records options, policy and SHA-256 hashes of the original input byte
 | Exit | What to do |
 | --- | --- |
 | 0 | Requested checks passed. Review `ledger.json` and the proposed `chapters.ffmeta`. |
-| 1 | Read `duration` and `comparisons`. If only the chapter list differs, both files are available. If the length exceeds tolerance or would erase the last chapter, only the ledger is written. Check the keep list and units before retrying. |
+| 1 | Read `duration` and `comparisons`. If only the chapter list differs, both files are available. If the length exceeds tolerance, would erase the last chapter or the AAC stream fails to reach it, only the ledger is written. Check the export, keep list and units before retrying. |
 | 2 | Correct the reported input, arguments or path. The parent of `--out` must exist. Choose a fresh name for each run. Existing paths, including symlinks, are refused. |
 | 130 | Interrupted with Ctrl-C. Check whether publication finished. If a result exists, inspect it or retry with a new name. |
 

@@ -130,7 +130,47 @@ def _observed(chapter, index):
                 end_ms=_milliseconds(end * scale, f"{where} end"))
 
 
+def _last_aac_ms(data):
+    """Last millisecond touched by a single zero-based AAC stream in M4A."""
+    streams = data.get("streams")
+    fmt = data["format"]
+    tags = fmt.get("tags")
+    if (not isinstance(tags, dict) or tags.get("major_brand") != "M4A "
+            or not isinstance(streams, list) or type(fmt.get("nb_streams")) is not int
+            or len(streams) != fmt["nb_streams"]):
+        return None
+    audio = None
+    for stream in streams:
+        if not isinstance(stream, dict):
+            return None
+        if stream.get("codec_type") == "data":
+            continue
+        if (audio is not None or stream.get("codec_type") != "audio"
+                or stream.get("codec_name") != "aac"):
+            return None
+        audio = stream
+    if not audio or type(audio.get("start_pts")) is not int or audio["start_pts"] != 0:
+        return None
+    ticks, base = audio.get("duration_ts"), audio.get("time_base")
+    if type(ticks) is not int or not 0 < ticks <= MAX_TIME or not isinstance(base, str):
+        return None
+    try:
+        n, d = (unsigned(part, "time_base") for part in base.split("/", 1))
+    except ValueError:
+        return None
+    if n and d:
+        # The end is exclusive. Rounding it first can erase a single sample.
+        last = (ticks * n * 1000 - 1) // d
+        if last <= MAX_TIME:
+            return last
+    return None
+
+
 def read_probe(text):
+    return read_probe_details(text)[:3]
+
+
+def read_probe_details(text):
     try:
         data = json.loads(text, object_pairs_hook=_unique_object,
                           parse_float=Decimal, parse_constant=_invalid_constant)
@@ -153,4 +193,5 @@ def read_probe(text):
     chapters = data.get("chapters")
     if not isinstance(chapters, list):
         raise ValueError("probe requires a chapters array (use -show_chapters)")
-    return ms, seconds, [_observed(item, i) for i, item in enumerate(chapters, 1)]
+    observed = [_observed(item, i) for i, item in enumerate(chapters, 1)]
+    return ms, seconds, observed, _last_aac_ms(data)

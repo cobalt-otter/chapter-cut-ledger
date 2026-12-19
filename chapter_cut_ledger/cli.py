@@ -1,6 +1,7 @@
 """Offline chapter reconciliation command line."""
 
 import argparse
+import codecs
 import hashlib
 import os
 import shutil
@@ -10,7 +11,7 @@ from decimal import InvalidOperation
 from pathlib import Path
 
 from . import __version__
-from .inputs import read_chapters, read_keeps, read_probe, unsigned
+from .inputs import read_chapters, read_keeps, read_probe_details, unsigned
 from .ledger import reconcile
 from .output import write_report
 
@@ -76,7 +77,8 @@ Exit codes
     duration.add_argument("--duration-ms", action=_Once, metavar="N",
                           help="measured export length in whole milliseconds (positive)")
     duration.add_argument("--probe", action=_Once, type=Path, metavar="FILE",
-                          help="saved ffprobe -show_format -show_chapters -of json output")
+                          help="saved ffprobe -show_format -show_chapters -of json output "
+                               "(add -show_streams for single-track AAC in M4A)")
     p.add_argument("--tolerance-ms", action=_Once, metavar="N",
                    help="allowed total length difference in ms (default 0)")
     p.add_argument("--out", action=_Once, required=True, type=Path, metavar="DIR",
@@ -93,12 +95,15 @@ def _build(args):
         try:
             raw = path.read_bytes()
             hashes[name] = hashlib.sha256(raw).hexdigest()
-            return reader(raw.decode("utf-8-sig"))
+            # Some shells save redirected JSON as UTF-16. Require a BOM for byte order.
+            utf16 = name == "probe" and raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE))
+            return reader(raw.decode("utf-16" if utf16 else "utf-8-sig"))
         except OSError as exc:
             raise ValueError(f"{label}: {exc.strerror or exc}. "
                              "Check the file path and permissions.") from exc
         except UnicodeDecodeError as exc:
-            raise ValueError(f"{label}: invalid UTF-8. Save the file as UTF-8.") from exc
+            encoding = "UTF-16" if utf16 else "UTF-8"
+            raise ValueError(f"{label}: invalid {encoding}. Save the file as UTF-8.") from exc
         except (ValueError, InvalidOperation, RecursionError) as exc:
             raise ValueError(f"{label}: {exc}") from exc
 
@@ -109,10 +114,10 @@ def _build(args):
         measured = unsigned(args.duration_ms, "--duration-ms")
         if not measured:
             raise ValueError("--duration-ms must be positive")
-        seconds = observed = None
+        seconds = observed = last_aac_ms = None
     else:
-        measured, seconds, observed = load("probe", args.probe, read_probe)
-    return reconcile(chapters, keeps, measured, tolerance, seconds, observed, hashes)
+        measured, seconds, observed, last_aac_ms = load("probe", args.probe, read_probe_details)
+    return reconcile(chapters, keeps, measured, tolerance, seconds, observed, hashes, last_aac_ms)
 
 
 def _summarize_groups(groups):
@@ -192,6 +197,9 @@ def _run(argv):
         print(f"Duration outside tolerance ({report['options']['tolerance_ms']} ms).")
     if not duration["positive_final_chapter"]:
         print("Measured duration would erase the final chapter.")
+    if report["checks"].get("aac_reaches_final_chapter") is False:
+        print(f"AAC stream ends at or before the planned final chapter "
+              f"({report['expected'][-1]['start_ms']} ms). Check the audio export.")
     _summarize_groups(report["groups"])
     _summarize_comparisons(report["comparisons"])
     _show_path("Evidence", args.out / "ledger.json")

@@ -74,20 +74,21 @@ def compare(expected, observed):
     return comparisons
 
 
-def reconcile(chapters, keeps, measured, tolerance, seconds, observed, hashes):
+def reconcile(chapters, keeps, measured, tolerance, seconds, observed, hashes, last_aac_ms=None):
     rows, groups, expected = project(chapters, keeps)
     planned = keeps[-1]["output_end_ms"]
     delta = measured - planned
     within = abs(delta) <= tolerance
     positive = measured > expected[-1]["start_ms"]
-    safe = within and positive
+    reaches = last_aac_ms is None or last_aac_ms >= expected[-1]["start_ms"]
+    safe = within and positive and reaches
     if safe:
         expected[-1]["end_ms"] = measured
     comparisons = match = None
     if observed is not None:
         comparisons = compare(expected, observed)
         match = all(item["status"] == "match" for item in comparisons)
-    return dict(
+    report = dict(
         schema_version=1, units="ms",
         policy=dict(intervals="[start,end)", duplicates="last wins",
                     projection="count retained milliseconds before source boundary",
@@ -102,6 +103,11 @@ def reconcile(chapters, keeps, measured, tolerance, seconds, observed, hashes):
         keeps=keeps, rows=rows, groups=groups, expected=expected,
         observed_duration_seconds=seconds, observed=observed, comparisons=comparisons,
     )
+    if last_aac_ms is not None:
+        report["duration"]["last_aac_ms"] = last_aac_ms
+        report["checks"]["aac_reaches_final_chapter"] = reaches
+        report["policy"]["aac"] = "AAC stream must extend past the planned final chapter start"
+    return report
 
 
 def iter_ffmetadata(expected):

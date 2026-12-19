@@ -29,7 +29,7 @@ python3 -m chapter_cut_ledger --chapters examples/chapters.csv --keep examples/k
 - [保留区间 CSV](examples/keep.csv) 的表头为 `start_ms,end_ms`。填写源时间轴上**要保留的内容**，至少一段，左闭右开，长度为正，按顺序排列。可以首尾相接，禁止交叠。请先把删除列表换算成保留区间。
 - 两份 CSV 均采用 UTF-8，允许 BOM。含逗号或双引号的标题需要用双引号包裹，内部双引号写两次。例如 `0,"Demo, ""A"""` 表示起点为 0、标题为 `Demo, "A"`。标题首尾空格有意义。拒绝空白标题、换行、ASCII 控制字符和末尾反斜杠，避免 [FFmpeg 读取时吞掉下一行](PRIOR-ART.md)。内部的反斜杠、等号、分号和井号会自动转义。
 - CSV 时间和命令行时间均为**整数毫秒**，只用 ASCII 数字，不加空格、符号或小数。时间、时间基分子分母和换算后的毫秒值上限为 2⁶³ − 1。总时长必须为正。
-- `--duration-ms` 与 [`--probe`](examples/matched.json) 二选一。后者读取 UTF-8 JSON，`format.duration` 为十进制秒数字符串，`chapters` 为数组，空数组表示成片没有章节。每项需要整数刻度 `0 <= start < end` 和正有理数 `time_base`。若无 `tags.title`，报告会标出标题差异。
+- `--duration-ms` 与 [`--probe`](examples/matched.json) 二选一。后者读取 UTF-8 或带 BOM 的 UTF-16 JSON，`format.duration` 为十进制秒数字符串，`chapters` 为数组，空数组表示成片没有章节。每项需要整数刻度 `0 <= start < end` 和正有理数 `time_base`。若无 `tags.title`，报告会标出标题差异。
 - 每个时间点按原始刻度乘时间基换算，精确计算后只舍入一次，取最近毫秒，正好半毫秒向上取整。8.9995 秒得到 9,000 毫秒。忽略重复的 `start_time` 和 `end_time` 字符串。
 - `--tolerance-ms` 默认为 0，仅用于总长，允许差值的绝对值恰好等于容差。即使设为 125，样例中的内部错位仍会报出。
 
@@ -38,6 +38,14 @@ python3 -m chapter_cut_ledger --chapters examples/chapters.csv --keep examples/k
 ```sh
 (set -C && ffprobe -v error -show_format -show_chapters -of json export.mkv > probe.json)
 ```
+
+核对 **M4A 中的 AAC 音频**时，请把流信息一起导出。例如音频在 2.75 秒结束，章节轨仍可能让容器总长显示为 3 秒。
+
+```sh
+(set -C && ffprobe -v error -show_format -show_chapters -show_streams -of json export.m4a > probe.json)
+```
+
+当清单带有 M4A 品牌标记、列出全部流，且只有一条从零开始、时间刻度有效的 AAC 音轨和可选的数据轨时，报告会增加 `checks.aac_reaches_final_chapter`。如果音轨在预期末章起点或更早结束，该项为 `false`，即使总长在容差内也会返回 1 且不生成章节文件。`duration.last_aac_ms` 表示音轨覆盖的最后一个毫秒区间的起点。超过末章起点一个采样点也算覆盖。此检查仅核对时间范围。探测报告缺少必要信息时，仍只核对容器总长和章节表。
 
 ## 怎样复核一处并列
 
@@ -66,7 +74,7 @@ python3 -m chapter_cut_ledger --chapters examples/chapters.csv --keep examples/k
 | --- | --- | --- |
 | 0 | 所请求的检查均通过 | `ledger.json` 和 `chapters.ffmeta` |
 | 1 | 时长可用，成片章节有差异 | 两份文件都保留，章节文件供人工确认后修正。 |
-| 1 | 总长超差或末章会消失 | 仅保留核对记录，仍按计划时间轴对比。 |
+| 1 | 总长超差、末章会消失或已确认 AAC 音轨未延伸到末章 | 仅保留核对记录，仍按计划时间轴对比。 |
 | 2 | 参数、输入、路径冲突或读写有误 | 查看标准错误，解决问题后重试。 |
 | 130 | 按下了 Ctrl-C | 先检查是否已写完，重试时使用新的目录名。 |
 

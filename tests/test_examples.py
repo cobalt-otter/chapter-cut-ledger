@@ -71,6 +71,18 @@ class HandoffTests(unittest.TestCase):
             digest = hashlib.sha256((EXAMPLES / name).read_bytes()).hexdigest()
             self.assertEqual(report["inputs_sha256"][key], digest)
 
+    def test_probe_with_utf16_bom_preserves_titles_and_original_hash(self):
+        text = (EXAMPLES / "matched.json").read_text(encoding="utf-8")
+        for encoding in ("utf-16-le", "utf-16-be"):
+            with self.subTest(encoding=encoding):
+                probe = self.base / "probe.json"
+                raw = ("\ufeff" + text).encode(encoding)
+                probe.write_bytes(raw)
+                report = self.review(encoding, 0, "--probe", probe)
+                self.assertTrue(report["checks"]["chapters_match"])
+                self.assertEqual(report["inputs_sha256"]["probe"], hashlib.sha256(raw).hexdigest())
+                self.assertEqual((self.base / encoding / "chapters.ffmeta").read_bytes(), GOLDEN.encode())
+
     def test_duration_agrees_but_boundary_moved(self):
         report = self.review("late", 1, "--probe", "examples/shifted.json", "--tolerance-ms", "125")
         self.assertTrue(report["checks"]["duration_ok"])

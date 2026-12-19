@@ -84,6 +84,57 @@ class CliTests(unittest.TestCase):
         self.assertEqual(report["rows"][5]["output_end_ms"], 8)
         self.assertIn(b"END=9\n", (self.out / "chapters.ffmeta").read_bytes())
 
+    def m4a(self):
+        self.observed([(0, 3, "B"), (3, 6, "E"), (6, 8, "E")])
+        data = json.loads(self.probe.read_bytes())
+        data["format"] = dict(duration="0.008", nb_streams=2, tags=dict(major_brand="M4A "))
+        data["streams"] = [
+            dict(codec_type="audio", codec_name="aac", time_base="1/48000",
+                 start_pts=0, duration_ts=288),
+            dict(codec_type="data", time_base="1/1000", start_pts=0, duration_ts=8),
+        ]
+        return data
+
+    def test_m4a_chapter_track_can_outlast_audio(self):
+        data = self.m4a()
+        # The final chapter starts at 6 ms. One extra sample actually reaches it.
+        for ticks in (287, 288, 289):
+            with self.subTest(ticks=ticks):
+                self.out = self.root / str(ticks)
+                data["streams"][0]["duration_ts"] = ticks
+                self.probe.write_bytes(json.dumps(data).encode())
+                reaches = ticks > 288
+                report = self.invoke(0 if reaches else 1, "--probe", str(self.probe),
+                                     "--tolerance-ms", "20")
+                self.assertEqual(report["duration"]["measured_ms"], 8)
+                self.assertTrue(report["checks"]["chapters_match"])
+                self.assertEqual(report["checks"]["duration_ok"], reaches)
+                self.assertEqual(report["checks"]["aac_reaches_final_chapter"], reaches)
+                self.assertEqual((self.out / "chapters.ffmeta").exists(), reaches)
+                if not reaches:
+                    self.assertIn("AAC stream ends at or before", self.stdout)
+
+    def test_ambiguous_streams_keep_container_only_check(self):
+        for index, change in enumerate([
+            {"start_pts": 1}, {"time_base": "1/0"}, {"duration_ts": True},
+            {"codec_name": "alac"}, {"duration_ts": None}, {"time_base": "unknown"},
+            "video", "audio", "filtered", "other brand",
+        ]):
+            with self.subTest(change=change):
+                data = self.m4a()
+                if isinstance(change, dict):
+                    data["streams"][0].update(change)
+                elif change == "filtered":
+                    data["streams"].pop()
+                elif change == "other brand":
+                    data["format"]["tags"]["major_brand"] = "isom"
+                else:
+                    data["streams"][1]["codec_type"] = change
+                self.out = self.root / str(index)
+                self.probe.write_bytes(json.dumps(data).encode())
+                report = self.invoke(0, "--probe", str(self.probe))
+                self.assertNotIn("aac_reaches_final_chapter", report["checks"])
+
     def test_tolerance_does_not_hide_chapter_offsets(self):
         report = self.invoke(1, *self.observed([(0, 2, "B"), (2, 6, None)]))
         self.assertTrue((self.out / "chapters.ffmeta").exists())

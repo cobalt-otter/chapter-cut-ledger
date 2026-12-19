@@ -85,6 +85,13 @@ class EntryTests(unittest.TestCase):
                     self.assertIn(word, error)
         self.assertFalse((self.cwd / "review").exists())
 
+    def test_truncated_utf16_probe_is_rejected(self):
+        self.prepare()
+        (self.cwd / "probe.json").write_bytes(b"\xff\xfe{")
+        error = self.invoke(2, *INPUTS, "--probe", "probe.json", "--out", "review")
+        self.assertIn("invalid UTF-16", error)
+        self.assertFalse((self.cwd / "review").exists())
+
     def test_output_guidance_precedes_input_processing(self):
         self.prepare()
         destination = self.cwd / "review"
