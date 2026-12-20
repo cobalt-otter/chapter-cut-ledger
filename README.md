@@ -1,6 +1,6 @@
 # chapter-cut-ledger
 
-[中文快速上手](README.zh-CN.md) · [Prior art](PRIOR-ART.md) · [Verification](VERIFICATION.md) · [MIT](LICENSE)
+[中文快速上手](README.zh-CN.md) · [Prior art](PRIOR-ART.md) · [Verification](VERIFICATION.md) · [MITNC-1.0](LICENSE)
 
 **Did the chapters land in the right places after editing?** Two exports can both last nine seconds, yet one can start the demo 125 ms late. This offline CLI checks the handoff against the original chapter starts and a list of ranges kept in the edit.
 
@@ -120,3 +120,5 @@ The CLI stages both files together in the output parent. A forced stop can leave
 One source, normal speed, hard cuts in chronological order and an export starting at zero. Convert removal lists to keeps first. EDL parsing, reordering, crossfades, inserted material, nested chapters and subtitle processing are outside scope. The source duration is unknown. Metadata alone cannot verify that the last keep fits the source, that cuts are frame-accurate or that the spoken content matches the labels.
 
 Run `python3 -B -m unittest discover -v` from the source root. Two optional integration tests use ffprobe and FFmpeg when available. See [verification notes](VERIFICATION.md) for tested platforms and limits.
+
+本分支中本项目有权授权的原创材料使用 [MITNC-1.0](LICENSE)。已发布的旧版、第三方组件和单独标注许可的快照，均保留各自的原许可。

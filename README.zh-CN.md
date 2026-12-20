@@ -1,6 +1,6 @@
 # chapter-cut-ledger · 剪辑后章节核对
 
-[English](README.md) · [现有工具对照](PRIOR-ART.md) · [MIT 许可](LICENSE)
+[English](README.md) · [现有工具对照](PRIOR-ART.md) · [MITNC-1.0 许可证](LICENSE)
 
 成片总长对得上，章节仍可能错位。提供原章节起点、按源时间排列的保留区间和成片时长，就能查到每一章去向。再提供成片的 ffprobe 清单，还能逐项核对实际起止时间和标题。
 
