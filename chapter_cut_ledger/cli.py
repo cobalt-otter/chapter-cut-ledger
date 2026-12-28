@@ -3,8 +3,10 @@
 import argparse
 import codecs
 import hashlib
+import json
 import os
 import shutil
+import stat
 import sys
 from collections import Counter
 from decimal import InvalidOperation
@@ -16,6 +18,10 @@ from .ledger import reconcile
 from .output import write_report
 
 
+MAX_CSV_BYTES = 16 * 1024 * 1024
+MAX_PROBE_BYTES = 32 * 1024 * 1024
+
+
 class _Once(argparse.Action):
     """Do not silently replace a measurement, input or destination."""
 
@@ -23,6 +29,19 @@ class _Once(argparse.Action):
         if getattr(namespace, self.dest, None) is not None:
             raise argparse.ArgumentError(self, "specify this option only once")
         setattr(namespace, self.dest, values)
+
+
+class _FlagOnce(argparse.Action):
+    """Boolean switch that follows the once-only option policy."""
+
+    def __init__(self, option_strings, dest, default=False, required=False, help=None):
+        super().__init__(option_strings, dest, nargs=0, default=default,
+                         required=required, help=help)
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest, False):
+            raise argparse.ArgumentError(self, "specify this option only once")
+        setattr(namespace, self.dest, True)
 
 
 def _formatter(prog):
@@ -84,7 +103,27 @@ Exit codes
     p.add_argument("--out", action=_Once, required=True, type=Path, metavar="DIR",
                    help="new directory in an existing parent for ledger.json and, "
                         "when length checks pass, chapters.ffmeta")
+    p.add_argument("--json", action=_FlagOnce,
+                   help="write --out as usual and print only ledger JSON to stdout")
     return p
+
+
+def _read_bounded(path, limit):
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("input must be a regular file")
+        chunks = []
+        remaining = limit + 1
+        while remaining > 0:
+            chunk = os.read(fd, remaining)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        return b"".join(chunks)
+    finally:
+        os.close(fd)
 
 
 def _build(args):
@@ -92,8 +131,12 @@ def _build(args):
 
     def load(name, path, reader):
         label = f"--{name} {str(path)!r}"
+        limit = MAX_PROBE_BYTES if name == "probe" else MAX_CSV_BYTES
         try:
-            raw = path.read_bytes()
+            raw = _read_bounded(path, limit)
+            if len(raw) > limit:
+                raise ValueError(
+                    f"file exceeds the {limit // (1024 * 1024)} MiB size limit")
             hashes[name] = hashlib.sha256(raw).hexdigest()
             # Some shells save redirected JSON as UTF-16. Require a BOM for byte order.
             utf16 = name == "probe" and raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE))
@@ -188,6 +231,12 @@ def _run(argv):
         report = _review(args)
     except ValueError as exc:
         p.exit(2, f"{p.prog}: error: {exc}\n")
+    if args.json:
+        sys.stdout.write(json.dumps(report, ensure_ascii=True,
+                                    separators=(",", ":")) + "\n")
+        if not report["checks"]["duration_ok"]:
+            return 1
+        return int(report["checks"]["chapters_match"] is False)
     counts = Counter(row["status"] for row in report["rows"])
     duration = report["duration"]
     print(f"Kept {counts['kept']}, carried {counts['carried']}, dropped {counts['dropped']}. "

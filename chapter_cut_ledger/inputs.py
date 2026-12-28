@@ -8,6 +8,7 @@ from decimal import Decimal
 from fractions import Fraction
 
 MAX_TIME = (1 << 63) - 1
+MAX_CSV_ROWS = 100_000
 
 
 def unsigned(text, field):
@@ -33,6 +34,8 @@ def _records(text, name, header):
     if _csv_line(lines.readline(), f"{name} line 1") != header:
         raise ValueError(f"{name} line 1 requires header {','.join(header)}")
     for number, line in enumerate(lines, 2):
+        if number - 1 > MAX_CSV_ROWS:
+            raise ValueError(f"{name} exceeds the {MAX_CSV_ROWS}-row limit")
         where = f"{name} line {number}"
         record = _csv_line(line, where)
         if len(record) != 2:

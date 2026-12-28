@@ -139,12 +139,15 @@ class CliTests(unittest.TestCase):
         report = self.invoke(1, *self.observed([(0, 2, "B"), (2, 6, None)]))
         self.assertTrue((self.out / "chapters.ffmeta").exists())
         self.assertIn("Position 1: end_ms (-1 ms)", self.stdout)
-        self.assertIn("Position 2: start_ms, title", self.stdout)
+        self.assertIn("Position 2: start_ms (-1 ms), title", self.stdout)
         self.assertIn("Position 3: missing", self.stdout)
         first, second, last = report["comparisons"]
         self.assertEqual(first["end_delta_ms"], -1)
         self.assertEqual(second["differences"], ["start_ms", "title"])
-        self.assertIsNone(second["start_delta_ms"])
+        self.assertEqual(second["start_delta_ms"], -1)
+        self.assertEqual(second["end_delta_ms"], 0)
+        self.assertIsNone(last["start_delta_ms"])
+        self.assertIsNone(last["end_delta_ms"])
         self.assertEqual(last["status"], "missing")
 
     def test_extra_chapter(self):

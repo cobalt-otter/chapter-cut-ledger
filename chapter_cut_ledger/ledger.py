@@ -65,9 +65,8 @@ def compare(expected, observed):
             differences = [key for key in ("start_ms", "end_ms", "title")
                            if want[key] != got[key]]
             status = "mismatch" if differences else "match"
-            if "title" not in differences:
-                start_delta = got["start_ms"] - want["start_ms"]
-                end_delta = got["end_ms"] - want["end_ms"]
+            start_delta = got["start_ms"] - want["start_ms"]
+            end_delta = got["end_ms"] - want["end_ms"]
         comparisons.append(dict(position=pos, expected_row_id=want["row_id"] if want else None,
                                 status=status, differences=differences,
                                 start_delta_ms=start_delta, end_delta_ms=end_delta))

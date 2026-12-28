@@ -66,7 +66,7 @@ python3 -m chapter_cut_ledger --chapters examples/chapters.csv --keep examples/k
 | `keeps`、`rows`、`pieces` | 每段和每章在源时间轴与计划成片中的位置，以及组成各章的实际片段。 |
 | `groups` | 落在相同位置的原始行号与唯一保留行。没有内容时 `winner_id` 为 `null`。 |
 | `duration`、`checks`、`expected` | 时长差为实测减计划。容差内且末章仍有正时长时，仅把预期末章终点调整为实测总长。原始计划仍保留在 `rows`。 |
-| `observed`、`comparisons` | 按成片顺序逐项比较标题和起止毫秒数。标题相同时报告实测减预期的偏差。中途插入一章可能导致后续多项不同，工具不会猜测标题对应关系。 |
+| `observed`、`comparisons` | 按成片顺序逐项比较标题和起止毫秒数。只要两侧该序号位置都存在，就报告实测减预期的起止偏差（含标题不一致时）；仅 `missing`（缺失）或 `extra`（多余）位置为 `null`。中途插入一章可能导致后续多项不同，工具不会猜测标题对应关系。 |
 
 ## 退出码与结果
 
@@ -83,3 +83,7 @@ python3 -m chapter_cut_ledger --chapters examples/chapters.csv --keep examples/k
 FFmetadata 使用 `TIMEBASE=1/1000` 和排他终点。工具不会改写媒体或字幕。只支持单一素材、常速、按原顺序硬切，且成片从零开始。无法验证源文件末尾是否早于最后保留点，也无法从时长或元数据推断画面、声音和实际切点是否一致。不支持重排、转场、插入片段、变速、嵌套章节或直接解析 EDL。
 
 运行 `python3 -B -m unittest discover -v` 可复核测试。缺少对应的 FFmpeg 工具时会跳过外部回读测试。实测版本和未测平台见[验收说明](VERIFICATION.md)。
+
+## 脚本读取 `--json` 与输入上限
+
+需要机器读取结果时加 `--json`：工具照常写入全新的 `--out` 目录（`ledger.json`，以及时长检查通过时的 `chapters.ffmeta`），并在写盘成功后仅向标准输出打印一份 JSON。该 JSON 解析后与磁盘上的 `ledger.json` 对象完全一致。退出码含义不变：全部通过为 0，时长或章节不符为 1，参数、输入或读写错误为 2（退出 2 时标准输出为空）。`--json` 同样只能传一次。
