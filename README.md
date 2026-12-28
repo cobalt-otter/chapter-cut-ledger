@@ -100,7 +100,11 @@ Only row 5 has playable material at this join. Rows 7 and 8 both project to the 
 
 In `ledger.json` (schema 1), follow `groups[].winner_id` back to `rows[].id`. Each row's `pieces` links to the corresponding `keeps` by `keep_id`. These intervals always show the unadjusted plan. `expected` lists the proposed chapters, and `observed` preserves the delivered ticks and normalized times.
 
-`comparisons` checks **ordered positions** for exact title, start and end equality. Deltas are observed minus expected for equal titles. An insertion can shift every later position. No alignment is guessed. Without a probe, `observed` and `comparisons` are null.
+`comparisons` checks **ordered positions** for exact title, start and end equality. `start_delta_ms` and `end_delta_ms` are observed minus expected whenever both positions exist (including title or position mismatches); they are `null` only for `missing` and `extra` positions. An insertion can shift every later position. No alignment is guessed. Without a probe, `observed` and `comparisons` are null.
+
+### JSON output for scripts
+
+Add `--json` to write `--out` as usual (`ledger.json`, plus `chapters.ffmeta` when length checks pass) and print **only** the ledger report JSON on stdout. The printed JSON parses to the same object as `ledger.json`. Exit codes keep their meaning: 0 when all requested checks pass, 1 when duration or chapters differ, 2 on argument, input or I/O errors (with nothing on stdout). `--json` may be given at most once.
 
 The report records options, policy and SHA-256 hashes of the original input bytes. It includes chapter titles and omits input paths and wall-clock timestamps. Review titles before sharing. A raw ffprobe file may contain local filenames and unrelated tags.
 
@@ -122,3 +126,5 @@ One source, normal speed, hard cuts in chronological order and an export startin
 Run `python3 -B -m unittest discover -v` from the source root. Two optional integration tests use ffprobe and FFmpeg when available. See [verification notes](VERIFICATION.md) for tested platforms and limits.
 
 本分支中本项目有权授权的原创材料使用 [MITNC-1.0](LICENSE)。已发布的旧版、第三方组件和单独标注许可的快照，均保留各自的原许可。
+
+- - Input files must be regular files (directories, FIFOs and devices are refused with exit 2; symlinks to regular files work). `chapters.csv` and `keep.csv` are limited to 16 MiB and 100,000 data rows each; probe JSON is limited to 32 MiB. Exceeding a limit exits 2 before `--out` is written.
